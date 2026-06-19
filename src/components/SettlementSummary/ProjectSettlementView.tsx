@@ -97,6 +97,21 @@ export default function ProjectSettlementView({
     exportData.push({ '项目': '付款状态', '内容': settlementInfo?.paid ? '已付款' : '未付款' })
     exportData.push({ '项目': '', '内容': '' })
 
+    if (settlementInfo?.timeline && settlementInfo.timeline.length > 0) {
+      exportData.push({ '项目': '—— 操作时间线 ——', '内容': '' })
+      settlementInfo.timeline.forEach((evt) => {
+        exportData.push({
+          '项目': `${dayjs(evt.time).format('YYYY-MM-DD HH:mm')} ${evt.action}`,
+          '内容': [
+            evt.operator ? `操作人:${evt.operator}` : '',
+            evt.note ? `备注:${evt.note}` : '',
+            evt.amount !== undefined ? `金额:¥${evt.amount.toFixed(2)}` : '',
+          ].filter(Boolean).join(' | '),
+        })
+      })
+      exportData.push({ '项目': '', '内容': '' })
+    }
+
     exportData.push({ '项目': '—— 按渠道分布 ——', '内容': '' })
     exportData.push({ '项目': '渠道', '内容': '领取数 / 有效数 / 金额' })
     settlement.channelBreakdown.forEach((ch) => {
@@ -346,6 +361,34 @@ export default function ProjectSettlementView({
                       </div>
                     </div>
                   )}
+                </div>
+              </div>
+            )}
+
+            {settlementInfo?.timeline && settlementInfo.timeline.length > 0 && (
+              <div className="settlement-confirm-section">
+                <h4>操作时间线</h4>
+                <div className="timeline-list">
+                  {settlementInfo.timeline.map((evt, idx) => (
+                    <div key={idx} className="timeline-item">
+                      <div className="timeline-dot" />
+                      <div className="timeline-content">
+                        <div className="timeline-header">
+                          <span className="timeline-action">{evt.action}</span>
+                          <span className="timeline-time">
+                            {dayjs(evt.time).format('YYYY-MM-DD HH:mm')}
+                          </span>
+                        </div>
+                        <div className="timeline-detail">
+                          {evt.operator && <span>操作人：{evt.operator}</span>}
+                          {evt.note && <span>备注：{evt.note}</span>}
+                          {evt.amount !== undefined && (
+                            <span>当时金额：¥{evt.amount.toFixed(2)}</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}

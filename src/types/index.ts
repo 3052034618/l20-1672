@@ -11,6 +11,14 @@ export type SettlementConfirmStatus =
   | 'invoiced'
   | 'paid'
 
+export interface SettlementTimelineEvent {
+  time: string
+  action: string
+  operator?: string
+  note?: string
+  amount?: number
+}
+
 export interface SettlementConfirmation {
   platformConfirmed: boolean
   platformConfirmedAt?: string
@@ -26,6 +34,7 @@ export interface SettlementConfirmation {
   paid: boolean
   paidAt?: string
   currentStatus: SettlementConfirmStatus
+  timeline?: SettlementTimelineEvent[]
 }
 
 export interface Project {
@@ -192,4 +201,22 @@ export interface ProjectSettlement {
   reviewCriteria: string[]
   generatedAt: string
   settlementNo: string
+}
+
+export interface FieldMappingPreset {
+  id: string
+  name: string
+  platformName?: string
+  fieldMapping: Record<string, string>
+  createdAt: string
+}
+
+export interface BatchCompareResult {
+  batchA: ImportBatch
+  batchB: ImportBatch
+  addedCodes: CouponDetail[]
+  removedCodes: CouponDetail[]
+  commonCodes: Array<{ code: string; detailA: CouponDetail; detailB: CouponDetail; statusChanged: boolean }>
+  channelDiff: Array<{ channel: string; countA: number; countB: number; diff: number; amountDiff: number }>
+  chapterDiff: Array<{ chapter: string; countA: number; countB: number; diff: number; amountDiff: number }>
 }

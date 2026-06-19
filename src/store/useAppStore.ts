@@ -11,7 +11,10 @@ import type {
   ProjectStatus,
   SettlementConfirmStatus,
   SettlementConfirmation,
+  SettlementTimelineEvent,
   SkippedRow,
+  FieldMappingPreset,
+  BatchCompareResult,
 } from '../types'
 import { generateMockData } from '../data/mockData'
 import dayjs from 'dayjs'
@@ -20,6 +23,7 @@ interface AppState {
   projects: Project[]
   couponDetails: CouponDetail[]
   importBatches: ImportBatch[]
+  fieldMappingPresets: FieldMappingPreset[]
   selectedProjectId: string | null
   activeTab: 'projects' | 'verification' | 'settlement'
 
@@ -38,7 +42,8 @@ interface AppState {
     fileData: any[],
     fileName: string,
     projectId: string,
-    existingCouponCodes: string[]
+    existingCouponCodes: string[],
+    customMapping?: Record<string, string>
   ) => ImportPreviewResult
   confirmImport: (preview: ImportPreviewResult, projectId: string) => ImportBatch
   getImportBatches: (projectId: string) => ImportBatch[]
@@ -51,6 +56,7 @@ interface AppState {
     normalRows: CouponDetail[]
     skippedRows: SkippedRow[]
   } | null
+  compareBatches: (batchIdA: string, batchIdB: string) => BatchCompareResult | null
 
   reviewCoupon: (
     detailId: string,
@@ -76,6 +82,11 @@ interface AppState {
     }
   ) => void
   computeCurrentSettlementStatus: (s?: SettlementConfirmation) => SettlementConfirmStatus
+
+  saveFieldMappingPreset: (preset: Omit<FieldMappingPreset, 'id' | 'createdAt'>) => FieldMappingPreset
+  getFieldMappingPresets: () => FieldMappingPreset[]
+  deleteFieldMappingPreset: (presetId: string) => void
+  autoMatchPreset: (detectedFields: string[]) => FieldMappingPreset | null
 
   loadMockData: () => void
 }
@@ -253,6 +264,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   projects: [],
   couponDetails: [],
   importBatches: [],
+  fieldMappingPresets: [],
   selectedProjectId: null,
   activeTab: 'projects',
 
@@ -388,14 +400,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     return { can: true }
   },
 
-  previewImport: (fileData, fileName, projectId, existingCouponCodes) => {
+  previewImport: (fileData, fileName, projectId, existingCouponCodes, customMapping) => {
     const project = get().projects.find((p) => p.id === projectId)
 
     const sampleData = fileData.slice(0, 5)
     const totalRows = fileData.length
 
     const detectedFields = Object.keys(fileData[0] || {})
-    const fieldMapping = buildFieldMapping(detectedFields)
+    const fieldMapping = customMapping || buildFieldMapping(detectedFields)
     const mappedKeys = new Set(Object.values(fieldMapping))
 
     const missingFields: string[] = []
@@ -874,6 +886,23 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (p.id !== projectId) return p
         const existing = p.settlement || createEmptySettlement()
         let next: SettlementConfirmation = { ...existing }
+        const timelineEvent: SettlementTimelineEvent = {
+          time: now,
+          action: '',
+          operator: by,
+          note: updates.note,
+        }
+
+        const projectDetails = state.couponDetails.filter(
+          (d) => d.projectId === projectId
+        )
+        const activeBatchIds = new Set(
+          state.importBatches.filter((b) => b.projectId === projectId && !b.revoked).map((b) => b.id)
+        )
+        const activeDetails = projectDetails.filter((d) => activeBatchIds.has(d.importBatchId))
+        const validCount = activeDetails.filter(isCouponValidForSettlement).length
+        const currentAmount = validCount * (p.unitPrice || 0)
+        timelineEvent.amount = currentAmount
 
         switch (updates.action) {
           case 'platform_confirm':
@@ -881,24 +910,30 @@ export const useAppStore = create<AppState>((set, get) => ({
             next.platformConfirmedAt = now
             next.platformConfirmedBy = by
             if (updates.note) next.platformNote = updates.note
+            timelineEvent.action = '平台商务确认'
             break
           case 'licensor_confirm':
             next.licensorConfirmed = true
             next.licensorConfirmedAt = now
             next.licensorConfirmedBy = by
             if (updates.note) next.licensorNote = updates.note
+            timelineEvent.action = '版权方确认'
             break
           case 'invoice':
             next.invoiced = true
             next.invoicedAt = now
             if (updates.invoiceNo) next.invoiceNo = updates.invoiceNo
+            timelineEvent.action = '登记开票'
+            timelineEvent.note = updates.invoiceNo
             break
           case 'pay':
             next.paid = true
             next.paidAt = now
+            timelineEvent.action = '标记已付款'
             break
           case 'unconfirm':
             next = createEmptySettlement()
+            timelineEvent.action = '撤销确认'
             break
         }
 
@@ -907,6 +942,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (updates.invoiceNo !== undefined) next.invoiceNo = updates.invoiceNo
 
         next.currentStatus = calculateSettlementStatus(next)
+        if (timelineEvent.action) {
+          next.timeline = [...(next.timeline || []), timelineEvent]
+        }
 
         return {
           ...p,
@@ -918,6 +956,119 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   computeCurrentSettlementStatus: (s) => calculateSettlementStatus(s),
+
+  compareBatches: (batchIdA, batchIdB) => {
+    const batchA = get().importBatches.find((b) => b.id === batchIdA)
+    const batchB = get().importBatches.find((b) => b.id === batchIdB)
+    if (!batchA || !batchB) return null
+
+    const detailsA = get().couponDetails.filter((d) => d.importBatchId === batchIdA)
+    const detailsB = get().couponDetails.filter((d) => d.importBatchId === batchIdB)
+    const project = get().projects.find((p) => p.id === batchA.projectId)
+    const unitPrice = project?.unitPrice || 0
+
+    const mapA = new Map(detailsA.map((d) => [d.couponCode, d]))
+    const mapB = new Map(detailsB.map((d) => [d.couponCode, d]))
+
+    const addedCodes = detailsB.filter((d) => !mapA.has(d.couponCode))
+    const removedCodes = detailsA.filter((d) => !mapB.has(d.couponCode))
+    const commonCodes: BatchCompareResult['commonCodes'] = []
+    detailsA.forEach((dA) => {
+      const dB = mapB.get(dA.couponCode)
+      if (dB) {
+        commonCodes.push({
+          code: dA.couponCode,
+          detailA: dA,
+          detailB: dB,
+          statusChanged: dA.reviewStatus !== dB.reviewStatus || dA.isDuplicate !== dB.isDuplicate,
+        })
+      }
+    })
+
+    const allCodes = new Set([...mapA.keys(), ...mapB.keys()])
+    const channelMap = new Map<string, { countA: number; countB: number }>()
+    const chapterMap = new Map<string, { countA: number; countB: number }>()
+
+    allCodes.forEach((code) => {
+      const dA = mapA.get(code)
+      const dB = mapB.get(code)
+      const chA = dA?.channel || ''
+      const chB = dB?.channel || ''
+      const cpA = dA?.chapter || ''
+      const cpB = dB?.chapter || ''
+
+      if (dA) {
+        if (!channelMap.has(chA)) channelMap.set(chA, { countA: 0, countB: 0 })
+        channelMap.get(chA)!.countA++
+        if (!chapterMap.has(cpA)) chapterMap.set(cpA, { countA: 0, countB: 0 })
+        chapterMap.get(cpA)!.countA++
+      }
+      if (dB) {
+        if (!channelMap.has(chB)) channelMap.set(chB, { countA: 0, countB: 0 })
+        channelMap.get(chB)!.countB++
+        if (!chapterMap.has(cpB)) chapterMap.set(cpB, { countA: 0, countB: 0 })
+        chapterMap.get(cpB)!.countB++
+      }
+    })
+
+    const channelDiff = Array.from(channelMap.entries()).map(([channel, v]) => ({
+      channel,
+      countA: v.countA,
+      countB: v.countB,
+      diff: v.countB - v.countA,
+      amountDiff: (v.countB - v.countA) * unitPrice,
+    }))
+
+    const chapterDiff = Array.from(chapterMap.entries()).map(([chapter, v]) => ({
+      chapter,
+      countA: v.countA,
+      countB: v.countB,
+      diff: v.countB - v.countA,
+      amountDiff: (v.countB - v.countA) * unitPrice,
+    }))
+
+    return { batchA, batchB, addedCodes, removedCodes, commonCodes, channelDiff, chapterDiff }
+  },
+
+  saveFieldMappingPreset: (preset) => {
+    const newPreset: FieldMappingPreset = {
+      ...preset,
+      id: generateId(),
+      createdAt: new Date().toISOString(),
+    }
+    set((state) => ({
+      fieldMappingPresets: [...state.fieldMappingPresets, newPreset],
+    }))
+    return newPreset
+  },
+
+  getFieldMappingPresets: () => {
+    return get().fieldMappingPresets
+  },
+
+  deleteFieldMappingPreset: (presetId) => {
+    set((state) => ({
+      fieldMappingPresets: state.fieldMappingPresets.filter((p) => p.id !== presetId),
+    }))
+  },
+
+  autoMatchPreset: (detectedFields) => {
+    const presets = get().fieldMappingPresets
+    if (presets.length === 0) return null
+    const detectedSet = new Set(detectedFields.map((f) => String(f).trim()))
+    let bestMatch: FieldMappingPreset | null = null
+    let bestScore = 0
+    for (const preset of presets) {
+      const presetKeys = Object.keys(preset.fieldMapping)
+      const overlap = presetKeys.filter((k) => detectedSet.has(k)).length
+      const score = overlap / Math.max(presetKeys.length, detectedFields.length)
+      if (score > bestScore && score >= 0.5) {
+        bestScore = score
+        bestMatch = preset
+      }
+    }
+    return bestMatch
+  },
 
   loadMockData: () => {
     const mockData = generateMockData()

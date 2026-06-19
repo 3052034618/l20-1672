@@ -46,6 +46,11 @@ export function generateMockData(): {
         invoiceNo: 'FP-2026-0418-0023',
         paid: false,
         currentStatus: 'invoiced',
+        timeline: [
+          { time: '2026-04-12T10:00:00.000Z', action: '平台商务确认', operator: 'biz_zhang', note: '数据已核对，券码使用真实有效', amount: 2450 },
+          { time: '2026-04-15T14:00:00.000Z', action: '版权方确认', operator: '星辰动漫-李经理', note: '授权方确认无误', amount: 2450 },
+          { time: '2026-04-18T00:00:00.000Z', action: '登记开票', operator: 'current_user', note: 'FP-2026-0418-0023', amount: 2450 },
+        ],
       }),
     },
     {
@@ -71,6 +76,9 @@ export function generateMockData(): {
         invoiced: false,
         paid: false,
         currentStatus: 'platform_confirmed',
+        timeline: [
+          { time: '2026-05-08T09:30:00.000Z', action: '平台商务确认', operator: 'biz_wang', note: '复核完成，已通知授权方盖章', amount: 1200 },
+        ],
       }),
     },
     {

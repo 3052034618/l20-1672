@@ -6,6 +6,7 @@ import * as XLSX from 'xlsx'
 import ImportPreview from './ImportPreview'
 import ReviewModal from './ReviewModal'
 import BatchDetailModal from './BatchDetailModal'
+import BatchCompareModal from './BatchCompareModal'
 
 type ViewMode = 'work' | 'chapter' | 'channel'
 type FilterType =
@@ -38,11 +39,13 @@ export default function VerificationWindow() {
   const [batchDetailBatchId, setBatchDetailBatchId] = useState<string | null>(null)
   const [searchTerm, setSearchTerm] = useState('')
   const [importPreview, setImportPreview] = useState<ImportPreviewResult | null>(null)
+  const [importFileData, setImportFileData] = useState<any[]>([])
   const [reviewModal, setReviewModal] = useState<{
     details: CouponDetail[]
     isBatch: boolean
   } | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [showBatchCompare, setShowBatchCompare] = useState(false)
 
   const selectedProject = projects.find((p) => p.id === selectedProjectId)
 
@@ -143,6 +146,7 @@ export default function VerificationWindow() {
             existingCodes
           )
           setImportPreview(preview)
+          setImportFileData(jsonData)
         }
         reader.readAsBinaryString(file)
       }
@@ -379,6 +383,14 @@ export default function VerificationWindow() {
               >
                 全部
               </button>
+              {importBatches.filter((b) => !b.revoked).length >= 2 && (
+                <button
+                  className="mini-btn"
+                  onClick={() => setShowBatchCompare(true)}
+                >
+                  批次对比
+                </button>
+              )}
               {importBatches.map((b) => (
                 <button
                   key={b.id}
@@ -662,8 +674,11 @@ export default function VerificationWindow() {
       {importPreview && (
         <ImportPreview
           preview={importPreview}
+          fileData={importFileData}
+          projectId={selectedProjectId!}
           onConfirm={handleConfirmImport}
-          onCancel={() => setImportPreview(null)}
+          onCancel={() => { setImportPreview(null); setImportFileData([]) }}
+          onPreviewUpdate={setImportPreview}
         />
       )}
 
@@ -680,6 +695,13 @@ export default function VerificationWindow() {
         <BatchDetailModal
           batchId={batchDetailBatchId}
           onClose={() => setBatchDetailBatchId(null)}
+        />
+      )}
+
+      {showBatchCompare && selectedProjectId && (
+        <BatchCompareModal
+          projectId={selectedProjectId}
+          onClose={() => setShowBatchCompare(false)}
         />
       )}
     </div>

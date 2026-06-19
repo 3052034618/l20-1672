@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react'
 import { useAppStore } from '../../store/useAppStore'
 import dayjs from 'dayjs'
+import * as XLSX from 'xlsx'
 import type { CouponDetail, SkippedRow } from '../../types'
 
 interface Props {
@@ -49,6 +50,31 @@ export default function BatchDetailModal({ batchId, onClose }: Props) {
   const pageRows = displayRows.slice((page - 1) * pageSize, page * pageSize)
 
   if (!batch) return null
+
+  const handleExportProblemList = () => {
+    if (!batch || skippedRows.length === 0) {
+      alert('没有跳过记录需要导出')
+      return
+    }
+    const detectedFieldLabels: Record<string, string> = {
+      couponCode: '券码', workName: '作品名称', chapter: '章节',
+      channel: '渠道', claimedAt: '领取时间', readAt: '阅读时间', userId: '用户ID',
+    }
+    const exportData = skippedRows.map((row) => ({
+      '原始行号': row.rowIndex + 2,
+      '券码': row.couponCode || '',
+      '已识别字段': Object.entries(row.identifiedFields)
+        .map(([k, v]) => `${detectedFieldLabels[k] || k}:${v}`)
+        .join('；'),
+      '缺失字段': row.missingFields.join('、'),
+      '跳过原因': row.skipReason,
+    }))
+    const ws = XLSX.utils.json_to_sheet(exportData)
+    ws['!cols'] = [{ wch: 10 }, { wch: 20 }, { wch: 40 }, { wch: 30 }, { wch: 30 }]
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, '问题清单')
+    XLSX.writeFile(wb, `${batch.fileName}_问题清单.xlsx`)
+  }
 
   const isRevoked = batch.revoked
 
@@ -189,7 +215,7 @@ export default function BatchDetailModal({ batchId, onClose }: Props) {
             <table className="data-table data-table-sm">
               <thead>
                 <tr>
-                  <th style={{ width: 60 }}>行号</th>
+                  <th style={{ width: 70 }}>原始行号</th>
                   <th>券码</th>
                   <th>已识别字段</th>
                   <th>缺失字段</th>
@@ -201,7 +227,7 @@ export default function BatchDetailModal({ batchId, onClose }: Props) {
                   const row = r as SkippedRow
                   return (
                     <tr key={`skip-${row.rowIndex}`}>
-                      <td>{row.rowIndex + 1}</td>
+                      <td>{row.rowIndex + 2}</td>
                       <td className="code-col">{row.couponCode || <em className="text-muted">—</em>}</td>
                       <td className="note-col">
                         {Object.keys(row.identifiedFields).length > 0
@@ -327,6 +353,11 @@ export default function BatchDetailModal({ batchId, onClose }: Props) {
               <button className="btn btn-default" onClick={onClose}>
                 关闭
               </button>
+              {skippedRows.length > 0 && (
+                <button className="btn btn-secondary" onClick={handleExportProblemList}>
+                  导出问题清单
+                </button>
+              )}
               <button
                 className="btn btn-danger"
                 onClick={() => setShowRevokeConfirm(true)}
