@@ -5,14 +5,23 @@ import dayjs from 'dayjs'
 import * as XLSX from 'xlsx'
 import ImportPreview from './ImportPreview'
 import ReviewModal from './ReviewModal'
+import BatchDetailModal from './BatchDetailModal'
 
 type ViewMode = 'work' | 'chapter' | 'channel'
-type FilterType = 'all' | 'abnormal' | 'duplicate' | 'review' | 'approved' | 'rejected' | 'normal'
+type FilterType =
+  | 'all'
+  | 'abnormal'
+  | 'duplicate'
+  | 'review'
+  | 'approved'
+  | 'rejected'
+  | 'normal'
 
 export default function VerificationWindow() {
   const {
     projects,
     couponDetails,
+    importBatches: allImportBatches,
     selectedProjectId,
     setSelectedProjectId,
     getVerificationStats,
@@ -25,6 +34,8 @@ export default function VerificationWindow() {
 
   const [viewMode, setViewMode] = useState<ViewMode>('work')
   const [filterType, setFilterType] = useState<FilterType>('all')
+  const [selectedBatchId, setSelectedBatchId] = useState<string | null>(null)
+  const [batchDetailBatchId, setBatchDetailBatchId] = useState<string | null>(null)
   const [searchTerm, setSearchTerm] = useState('')
   const [importPreview, setImportPreview] = useState<ImportPreviewResult | null>(null)
   const [reviewModal, setReviewModal] = useState<{
@@ -34,9 +45,23 @@ export default function VerificationWindow() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
 
   const selectedProject = projects.find((p) => p.id === selectedProjectId)
+
+  const activeBatchIdsForProject = useMemo(() => {
+    const projectBatches = allImportBatches.filter(
+      (b) => b.projectId === selectedProjectId && !b.revoked
+    )
+    return new Set(projectBatches.map((b) => b.id))
+  }, [allImportBatches, selectedProjectId])
+
   const projectDetails = useMemo(
-    () => couponDetails.filter((d) => d.projectId === selectedProjectId),
-    [couponDetails, selectedProjectId]
+    () =>
+      couponDetails.filter(
+        (d) =>
+          d.projectId === selectedProjectId &&
+          activeBatchIdsForProject.has(d.importBatchId) &&
+          (!selectedBatchId || d.importBatchId === selectedBatchId)
+      ),
+    [couponDetails, selectedProjectId, activeBatchIdsForProject, selectedBatchId]
   )
 
   const stats = useMemo(() => {
@@ -336,13 +361,105 @@ export default function VerificationWindow() {
       </div>
 
       {importBatches.length > 0 && (
-        <div className="import-batches-info">
-          <span className="batches-label">已导入批次：</span>
-          {importBatches.map((batch) => (
-            <span key={batch.id} className="batch-tag" title={`${batch.fileName} - ${dayjs(batch.importedAt).format('YYYY-MM-DD HH:mm')}`}>
-              {dayjs(batch.importedAt).format('MM-DD HH:mm')} · {batch.validRows}条
+        <div className="import-batches-section">
+          <div className="batches-section-header">
+            <span className="batches-label">
+              导入批次
+              <span className="batches-sub">
+                {importBatches.filter((b) => !b.revoked).length} 个有效批次
+              </span>
             </span>
-          ))}
+            <div className="batches-filter-actions">
+              <button
+                className={`mini-btn ${!selectedBatchId ? 'active' : ''}`}
+                onClick={() => {
+                  setSelectedBatchId(null)
+                  setSelectedIds(new Set())
+                }}
+              >
+                全部
+              </button>
+              {importBatches.map((b) => (
+                <button
+                  key={b.id}
+                  className={`mini-btn ${selectedBatchId === b.id ? 'active' : ''} ${
+                    b.revoked ? 'mini-btn-revoked' : ''
+                  }`}
+                  onClick={() => {
+                    setSelectedBatchId(selectedBatchId === b.id ? null : b.id)
+                    setSelectedIds(new Set())
+                  }}
+                  disabled={b.revoked}
+                >
+                  {b.revoked ? '(已撤回)' : ''}
+                  {dayjs(b.importedAt).format('MM-DD HH:mm')}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="batches-grid">
+            {importBatches.map((batch) => (
+              <div
+                key={batch.id}
+                className={`batch-card ${batch.revoked ? 'batch-card-revoked' : ''} ${
+                  selectedBatchId === batch.id ? 'batch-card-active' : ''
+                }`}
+                onClick={() => {
+                  if (!batch.revoked) {
+                    setSelectedBatchId(
+                      selectedBatchId === batch.id ? null : batch.id
+                    )
+                    setSelectedIds(new Set())
+                  }
+                }}
+              >
+                <div className="batch-card-header">
+                  <span
+                    className={`batch-card-status ${
+                      batch.revoked ? 'revoked' : 'active'
+                    }`}
+                  >
+                    {batch.revoked ? '已撤回' : '有效'}
+                  </span>
+                  <span className="batch-card-time">
+                    {dayjs(batch.importedAt).format('MM-DD HH:mm')}
+                  </span>
+                </div>
+                <div className="batch-card-filename" title={batch.fileName}>
+                  {batch.fileName}
+                </div>
+                <div className="batch-card-stats">
+                  <div>
+                    <span className="label">导入</span>
+                    <span className="value">{batch.validRows}</span>
+                  </div>
+                  <div>
+                    <span className="label">重复</span>
+                    <span className="value warn">
+                      {batch.duplicateInFile + batch.duplicateInSystem}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="label">待复核</span>
+                    <span className="value review">
+                      {batch.detailStats?.pendingReview || 0}
+                    </span>
+                  </div>
+                </div>
+                <div className="batch-card-actions">
+                  <button
+                    className="btn-link"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setBatchDetailBatchId(batch.id)
+                    }}
+                  >
+                    查看详情
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -556,6 +673,13 @@ export default function VerificationWindow() {
           isBatch={reviewModal.isBatch}
           onConfirm={handleConfirmReview}
           onCancel={() => setReviewModal(null)}
+        />
+      )}
+
+      {batchDetailBatchId && (
+        <BatchDetailModal
+          batchId={batchDetailBatchId}
+          onClose={() => setBatchDetailBatchId(null)}
         />
       )}
     </div>

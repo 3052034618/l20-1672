@@ -1,10 +1,21 @@
-import type { Project, CouponDetail, ImportBatch, ReviewStatus } from '../types'
+import type { Project, CouponDetail, ImportBatch, ReviewStatus, SettlementConfirmation } from '../types'
 
 export function generateMockData(): {
   projects: Project[]
   couponDetails: CouponDetail[]
   importBatches: ImportBatch[]
 } {
+  const makeSettlement = (
+    overrides: Partial<SettlementConfirmation> = {}
+  ): SettlementConfirmation => ({
+    platformConfirmed: false,
+    licensorConfirmed: false,
+    invoiced: false,
+    paid: false,
+    currentStatus: 'unconfirmed',
+    ...overrides,
+  })
+
   const projects: Project[] = [
     {
       id: 'proj-001',
@@ -16,10 +27,26 @@ export function generateMockData(): {
       activityStartDate: '2026-03-01',
       activityEndDate: '2026-03-31',
       unitPrice: 2.5,
-      status: 'ended',
+      status: 'settled',
       createdAt: '2026-02-15T00:00:00.000Z',
-      updatedAt: '2026-04-01T00:00:00.000Z',
+      updatedAt: '2026-04-20T00:00:00.000Z',
       endedAt: '2026-04-01T00:00:00.000Z',
+      settledAt: '2026-04-10T00:00:00.000Z',
+      settlement: makeSettlement({
+        platformConfirmed: true,
+        platformConfirmedAt: '2026-04-12T10:00:00.000Z',
+        platformConfirmedBy: 'biz_zhang',
+        platformNote: '数据已核对，券码使用真实有效',
+        licensorConfirmed: true,
+        licensorConfirmedAt: '2026-04-15T14:00:00.000Z',
+        licensorConfirmedBy: '星辰动漫-李经理',
+        licensorNote: '授权方确认无误',
+        invoiced: true,
+        invoicedAt: '2026-04-18T00:00:00.000Z',
+        invoiceNo: 'FP-2026-0418-0023',
+        paid: false,
+        currentStatus: 'invoiced',
+      }),
     },
     {
       id: 'proj-002',
@@ -33,8 +60,18 @@ export function generateMockData(): {
       unitPrice: 1.8,
       status: 'ended',
       createdAt: '2026-03-20T00:00:00.000Z',
-      updatedAt: '2026-05-01T00:00:00.000Z',
+      updatedAt: '2026-05-10T00:00:00.000Z',
       endedAt: '2026-05-01T00:00:00.000Z',
+      settlement: makeSettlement({
+        platformConfirmed: true,
+        platformConfirmedAt: '2026-05-08T09:30:00.000Z',
+        platformConfirmedBy: 'biz_wang',
+        platformNote: '复核完成，已通知授权方盖章',
+        licensorConfirmed: false,
+        invoiced: false,
+        paid: false,
+        currentStatus: 'platform_confirmed',
+      }),
     },
     {
       id: 'proj-003',
@@ -50,6 +87,7 @@ export function generateMockData(): {
       createdAt: '2026-04-25T00:00:00.000Z',
       updatedAt: '2026-05-16T00:00:00.000Z',
       endedAt: '2026-05-16T00:00:00.000Z',
+      settlement: makeSettlement(),
     },
     {
       id: 'proj-004',
@@ -64,6 +102,7 @@ export function generateMockData(): {
       status: 'ongoing',
       createdAt: '2026-05-20T00:00:00.000Z',
       updatedAt: '2026-06-01T00:00:00.000Z',
+      settlement: makeSettlement(),
     },
   ]
 
@@ -109,7 +148,9 @@ export function generateMockData(): {
             reviewStatus = 'pending'
           } else {
             reviewStatus = 'approved'
-            reviewNote = isAbnormal ? '经核实为误判，正常用户行为' : '渠道活动叠加，正常发放'
+            reviewNote = isAbnormal
+              ? '经核实为误判，正常用户行为，复核通过计入结算'
+              : '渠道活动叠加属于合作范围内，计入结算'
             reviewedAt = new Date(2026, 3, 5).toISOString()
           }
         } else {
@@ -146,6 +187,19 @@ export function generateMockData(): {
     return details
   }
 
+  const batch1Details = generateDetails(
+    'proj-001',
+    '星海长歌',
+    ['第01话', '第02话', '第03话', '第04话', '第05话'],
+    ['APP首页', '微信公众号', '微博'],
+    1250,
+    'batch-001',
+    0.03,
+    0.02,
+    { pendingRate: 0.3, rejectedRate: 0.5 }
+  )
+  const batch1Dup = batch1Details.filter((d) => d.isDuplicate).length
+  const batch1Pending = batch1Details.filter((d) => d.reviewStatus === 'pending').length
   const batch1: ImportBatch = {
     id: 'batch-001',
     projectId: 'proj-001',
@@ -156,82 +210,120 @@ export function generateMockData(): {
     duplicateInFile: 18,
     duplicateInSystem: 12,
     missingFields: [],
-    fieldMapping: {},
+    emptyFields: { '阅读时间': 188 },
+    fieldMapping: {
+      券码: 'couponCode',
+      作品: 'workName',
+      章节: 'chapter',
+      渠道: 'channel',
+      领取时间: 'claimedAt',
+      阅读时间: 'readAt',
+      用户ID: 'userId',
+    },
     confirmed: true,
+    revoked: false,
+    detailStats: {
+      totalImported: 1250,
+      duplicates: batch1Dup,
+      missingFieldRows: 0,
+      normalRows: 1250 - batch1Dup,
+      pendingReview: batch1Pending,
+    },
   }
   importBatches.push(batch1)
+  couponDetails.push(...batch1Details)
 
-  couponDetails.push(
-    ...generateDetails(
-      'proj-001',
-      '星海长歌',
-      ['第01话', '第02话', '第03话', '第04话', '第05话'],
-      ['APP首页', '微信公众号', '微博'],
-      1250,
-      'batch-001',
-      0.03,
-      0.02,
-      { pendingRate: 0.3, rejectedRate: 0.5 }
-    )
+  const batch2Details = generateDetails(
+    'proj-002',
+    '都市修真录',
+    ['第01话', '第02话', '第03话'],
+    ['APP首页', '抖音'],
+    890,
+    'batch-002',
+    0.025,
+    0.015,
+    { pendingRate: 0.2, rejectedRate: 0.6 }
   )
-
+  const batch2Dup = batch2Details.filter((d) => d.isDuplicate).length
+  const batch2Pending = batch2Details.filter((d) => d.reviewStatus === 'pending').length
   const batch2: ImportBatch = {
     id: 'batch-002',
     projectId: 'proj-002',
-    fileName: '都市修真录_04月券码明细.xlsx',
+    fileName: '都市修真录_04月_平台回传.csv',
     importedAt: '2026-05-02T14:20:00.000Z',
     totalRows: 910,
     validRows: 890,
     duplicateInFile: 12,
     duplicateInSystem: 8,
     missingFields: [],
-    fieldMapping: {},
+    emptyFields: { read_time: 135 },
+    fieldMapping: {
+      coupon_code: 'couponCode',
+      work_name: 'workName',
+      chapter: 'chapter',
+      source: 'channel',
+      claim_time: 'claimedAt',
+      read_time: 'readAt',
+      user_id: 'userId',
+    },
     confirmed: true,
+    revoked: false,
+    detailStats: {
+      totalImported: 890,
+      duplicates: batch2Dup,
+      missingFieldRows: 0,
+      normalRows: 890 - batch2Dup,
+      pendingReview: batch2Pending,
+    },
   }
   importBatches.push(batch2)
+  couponDetails.push(...batch2Details)
 
-  couponDetails.push(
-    ...generateDetails(
-      'proj-002',
-      '都市修真录',
-      ['第01话', '第02话', '第03话'],
-      ['APP首页', '抖音'],
-      890,
-      'batch-002',
-      0.025,
-      0.015,
-      { pendingRate: 0.2, rejectedRate: 0.6 }
-    )
+  const batch3Details = generateDetails(
+    'proj-003',
+    '剑破苍穹',
+    ['第01话', '第02话'],
+    ['新作品推荐', 'APP首页'],
+    560,
+    'batch-003',
+    0.03,
+    0.025,
+    { pendingRate: 0.7, rejectedRate: 0.1 }
   )
-
+  const batch3Dup = batch3Details.filter((d) => d.isDuplicate).length
+  const batch3Pending = batch3Details.filter((d) => d.reviewStatus === 'pending').length
   const batch3: ImportBatch = {
     id: 'batch-003',
     projectId: 'proj-003',
-    fileName: '剑破苍穹_05月券码明细.xlsx',
+    fileName: 'jianpo_coupon_may.xlsx',
     importedAt: '2026-05-17T09:15:00.000Z',
     totalRows: 580,
     validRows: 560,
     duplicateInFile: 10,
     duplicateInSystem: 10,
     missingFields: [],
-    fieldMapping: {},
+    emptyFields: { ReadAt: 85 },
+    fieldMapping: {
+      CouponCode: 'couponCode',
+      Title: 'workName',
+      Episode: 'chapter',
+      Channel: 'channel',
+      ClaimedAt: 'claimedAt',
+      ReadAt: 'readAt',
+      UID: 'userId',
+    },
     confirmed: true,
+    revoked: false,
+    detailStats: {
+      totalImported: 560,
+      duplicates: batch3Dup,
+      missingFieldRows: 0,
+      normalRows: 560 - batch3Dup,
+      pendingReview: batch3Pending,
+    },
   }
   importBatches.push(batch3)
-
-  couponDetails.push(
-    ...generateDetails(
-      'proj-003',
-      '剑破苍穹',
-      ['第01话', '第02话'],
-      ['新作品推荐', 'APP首页'],
-      560,
-      'batch-003',
-      0.03,
-      0.025,
-      { pendingRate: 0.7, rejectedRate: 0.1 }
-    )
-  )
+  couponDetails.push(...batch3Details)
 
   return { projects, couponDetails, importBatches }
 }

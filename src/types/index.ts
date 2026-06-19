@@ -4,6 +4,30 @@ export type ProjectStatus = 'pending' | 'ongoing' | 'ended' | 'settled'
 
 export type ReviewStatus = 'pending' | 'approved' | 'rejected'
 
+export type SettlementConfirmStatus =
+  | 'unconfirmed'
+  | 'platform_confirmed'
+  | 'licensor_confirmed'
+  | 'invoiced'
+  | 'paid'
+
+export interface SettlementConfirmation {
+  platformConfirmed: boolean
+  platformConfirmedAt?: string
+  platformConfirmedBy?: string
+  platformNote?: string
+  licensorConfirmed: boolean
+  licensorConfirmedAt?: string
+  licensorConfirmedBy?: string
+  licensorNote?: string
+  invoiced: boolean
+  invoicedAt?: string
+  invoiceNo?: string
+  paid: boolean
+  paidAt?: string
+  currentStatus: SettlementConfirmStatus
+}
+
 export interface Project {
   id: string
   workName: string
@@ -19,6 +43,7 @@ export interface Project {
   updatedAt: string
   endedAt?: string
   settledAt?: string
+  settlement?: SettlementConfirmation
 }
 
 export interface CouponDetail {
@@ -51,8 +76,20 @@ export interface ImportBatch {
   duplicateInFile: number
   duplicateInSystem: number
   missingFields: string[]
+  emptyFields: Record<string, number>
   fieldMapping: Record<string, string>
   confirmed: boolean
+  revoked: boolean
+  revokedAt?: string
+  revokedBy?: string
+  revokeNote?: string
+  detailStats: {
+    totalImported: number
+    duplicates: number
+    missingFieldRows: number
+    normalRows: number
+    pendingReview: number
+  }
 }
 
 export interface VerificationStats {
@@ -92,9 +129,16 @@ export interface SettlementItem {
   activityPeriod: string
   reviewApproved: number
   reviewRejected: number
+  reviewPending: number
   duplicateExcluded: number
   abnormalExcluded: number
   noReadExcluded: number
+  confirmStatus: SettlementConfirmStatus
+  platformConfirmed: boolean
+  licensorConfirmed: boolean
+  invoiced: boolean
+  paid: boolean
+  settlement?: SettlementConfirmation
 }
 
 export interface SettlementSummary {

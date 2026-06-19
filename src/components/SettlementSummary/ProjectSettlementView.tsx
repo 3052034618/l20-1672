@@ -1,4 +1,6 @@
-import type { ProjectSettlement } from '../../types'
+import { useState } from 'react'
+import type { ProjectSettlement, SettlementConfirmation, SettlementConfirmStatus } from '../../types'
+import { useAppStore } from '../../store/useAppStore'
 import dayjs from 'dayjs'
 import * as XLSX from 'xlsx'
 
@@ -8,17 +10,41 @@ const couponTypeMap: Record<string, string> = {
   new_work_first_read: '新作首读券',
 }
 
+const statusTextMap: Record<SettlementConfirmStatus, string> = {
+  unconfirmed: '待确认',
+  platform_confirmed: '平台已确认',
+  licensor_confirmed: '版权方已确认',
+  invoiced: '已开票',
+  paid: '已付款',
+}
+
 interface ProjectSettlementViewProps {
   settlement: ProjectSettlement
+  settlementInfo?: SettlementConfirmation
   onClose: () => void
   onMarkSettled?: () => void
 }
 
 export default function ProjectSettlementView({
   settlement,
+  settlementInfo,
   onClose,
   onMarkSettled,
 }: ProjectSettlementViewProps) {
+  const updateSettlementConfirmation = useAppStore((s) => s.updateSettlementConfirmation)
+  const computeStatus = useAppStore((s) => s.computeCurrentSettlementStatus)
+
+  const [showPlatformConfirm, setShowPlatformConfirm] = useState(false)
+  const [showLicensorConfirm, setShowLicensorConfirm] = useState(false)
+  const [showInvoice, setShowInvoice] = useState(false)
+  const [platformNote, setPlatformNote] = useState(settlementInfo?.platformNote || '')
+  const [licensorNote, setLicensorNote] = useState(settlementInfo?.licensorNote || '')
+  const [invoiceNo, setInvoiceNo] = useState(settlementInfo?.invoiceNo || '')
+
+  const currentStatus = settlementInfo
+    ? computeStatus(settlementInfo)
+    : 'unconfirmed'
+
   const handleExport = () => {
     const exportData: any[] = []
 
@@ -34,8 +60,8 @@ export default function ProjectSettlementView({
 
     exportData.push({ '项目': '—— 数据明细 ——', '内容': '' })
     exportData.push({ '项目': '总导入记录数', '内容': settlement.totalImported })
-    exportData.push({ '项目': '重复领取排除', '内容': settlement.duplicateExcluded })
-    exportData.push({ '项目': '异常记录排除', '内容': settlement.abnormalExcluded })
+    exportData.push({ '项目': '重复领取排除（含待复核/剔除）', '内容': settlement.duplicateExcluded })
+    exportData.push({ '项目': '异常记录排除（含待复核/剔除）', '内容': settlement.abnormalExcluded })
     exportData.push({ '项目': '未阅读排除', '内容': settlement.noReadExcluded })
     exportData.push({ '项目': '复核待处理', '内容': settlement.reviewPending })
     exportData.push({ '项目': '复核通过', '内容': settlement.reviewApproved })
@@ -45,6 +71,24 @@ export default function ProjectSettlementView({
     exportData.push({ '项目': '—— 结算汇总 ——', '内容': '' })
     exportData.push({ '项目': '有效使用券数', '内容': settlement.validCouponCount })
     exportData.push({ '项目': '应结金额', '内容': `¥${settlement.totalAmount.toFixed(2)}` })
+    exportData.push({ '项目': '', '内容': '' })
+
+    exportData.push({ '项目': '—— 结算确认状态 ——', '内容': '' })
+    exportData.push({ '项目': '当前状态', '内容': statusTextMap[currentStatus] })
+    exportData.push({ '项目': '平台确认', '内容': settlementInfo?.platformConfirmed ? '已确认' : '未确认' })
+    if (settlementInfo?.platformConfirmed) {
+      exportData.push({ '项目': '平台确认时间', '内容': settlementInfo.platformConfirmedAt ? dayjs(settlementInfo.platformConfirmedAt).format('YYYY-MM-DD HH:mm') : '' })
+      exportData.push({ '项目': '平台确认人', '内容': settlementInfo.platformConfirmedBy || '' })
+      if (settlementInfo.platformNote) exportData.push({ '项目': '平台备注', '内容': settlementInfo.platformNote })
+    }
+    exportData.push({ '项目': '版权方确认', '内容': settlementInfo?.licensorConfirmed ? '已确认' : '未确认' })
+    if (settlementInfo?.licensorConfirmed) {
+      exportData.push({ '项目': '版权方确认时间', '内容': settlementInfo.licensorConfirmedAt ? dayjs(settlementInfo.licensorConfirmedAt).format('YYYY-MM-DD HH:mm') : '' })
+      exportData.push({ '项目': '版权方确认人', '内容': settlementInfo.licensorConfirmedBy || '' })
+      if (settlementInfo.licensorNote) exportData.push({ '项目': '授权方备注', '内容': settlementInfo.licensorNote })
+    }
+    exportData.push({ '项目': '开票状态', '内容': settlementInfo?.invoiced ? `已开票（${settlementInfo.invoiceNo || ''}）` : '未开票' })
+    exportData.push({ '项目': '付款状态', '内容': settlementInfo?.paid ? '已付款' : '未付款' })
     exportData.push({ '项目': '', '内容': '' })
 
     exportData.push({ '项目': '—— 按渠道分布 ——', '内容': '' })
@@ -73,7 +117,7 @@ export default function ProjectSettlementView({
     })
 
     const ws = XLSX.utils.json_to_sheet(exportData, { header: ['项目', '内容'] })
-    ws['!cols'] = [{ wch: 20 }, { wch: 50 }]
+    ws['!cols'] = [{ wch: 22 }, { wch: 55 }]
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, '结算确认单')
 
@@ -85,6 +129,38 @@ export default function ProjectSettlementView({
     window.print()
   }
 
+  const doPlatformConfirm = () => {
+    updateSettlementConfirmation(settlement.projectId, {
+      action: 'platform_confirm',
+      note: platformNote.trim() || undefined,
+      by: 'biz_zhang',
+    })
+    setShowPlatformConfirm(false)
+  }
+
+  const doLicensorConfirm = () => {
+    updateSettlementConfirmation(settlement.projectId, {
+      action: 'licensor_confirm',
+      note: licensorNote.trim() || undefined,
+      by: 'licensor_sign',
+    })
+    setShowLicensorConfirm(false)
+  }
+
+  const doInvoice = () => {
+    updateSettlementConfirmation(settlement.projectId, {
+      action: 'invoice',
+      invoiceNo: invoiceNo.trim() || undefined,
+    })
+    setShowInvoice(false)
+  }
+
+  const doPay = () => {
+    if (confirm('确认标记本项目结算为已付款？')) {
+      updateSettlementConfirmation(settlement.projectId, { action: 'pay' })
+    }
+  }
+
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div
@@ -92,7 +168,12 @@ export default function ProjectSettlementView({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header settlement-detail-header">
-          <h3>项目结算确认单</h3>
+          <div className="settlement-header-left">
+            <h3>项目结算确认单</h3>
+            <span className={`settlement-status-pill status-${currentStatus}`}>
+              {statusTextMap[currentStatus]}
+            </span>
+          </div>
           <div className="header-actions">
             <button className="btn btn-secondary" onClick={handlePrint}>
               打印
@@ -100,6 +181,26 @@ export default function ProjectSettlementView({
             <button className="btn btn-secondary" onClick={handleExport}>
               导出 Excel
             </button>
+            {!settlementInfo?.platformConfirmed && (
+              <button className="btn btn-primary" onClick={() => setShowPlatformConfirm(true)}>
+                平台确认
+              </button>
+            )}
+            {settlementInfo?.platformConfirmed && !settlementInfo?.licensorConfirmed && (
+              <button className="btn btn-primary" onClick={() => setShowLicensorConfirm(true)}>
+                版权方确认
+              </button>
+            )}
+            {settlementInfo?.licensorConfirmed && !settlementInfo?.invoiced && (
+              <button className="btn btn-primary btn-orange" onClick={() => setShowInvoice(true)}>
+                登记开票
+              </button>
+            )}
+            {settlementInfo?.invoiced && !settlementInfo?.paid && (
+              <button className="btn btn-primary btn-green" onClick={doPay}>
+                标记已付款
+              </button>
+            )}
             {onMarkSettled && (
               <button className="btn btn-primary" onClick={onMarkSettled}>
                 标记已结算
@@ -108,6 +209,28 @@ export default function ProjectSettlementView({
             <button className="modal-close" onClick={onClose}>
               ×
             </button>
+          </div>
+        </div>
+
+        <div className="settlement-progress">
+          <div className={`progress-step ${currentStatus !== 'unconfirmed' ? 'done' : ''} active-first`}>
+            <div className="step-dot">1</div>
+            <div className="step-label">平台确认</div>
+          </div>
+          <div className={`progress-line ${settlementInfo?.platformConfirmed ? 'done' : ''}`} />
+          <div className={`progress-step ${settlementInfo?.platformConfirmed ? 'done' : ''}`}>
+            <div className="step-dot">2</div>
+            <div className="step-label">版权方确认</div>
+          </div>
+          <div className={`progress-line ${settlementInfo?.licensorConfirmed ? 'done' : ''}`} />
+          <div className={`progress-step ${settlementInfo?.licensorConfirmed ? 'done' : ''}`}>
+            <div className="step-dot">3</div>
+            <div className="step-label">开票</div>
+          </div>
+          <div className={`progress-line ${settlementInfo?.invoiced ? 'done' : ''}`} />
+          <div className={`progress-step ${settlementInfo?.invoiced ? 'done' : ''}`}>
+            <div className="step-dot">4</div>
+            <div className="step-label">付款</div>
           </div>
         </div>
 
@@ -143,6 +266,75 @@ export default function ProjectSettlementView({
                 <span className="info-value">¥{settlement.unitPrice.toFixed(2)} / 张</span>
               </div>
             </div>
+
+            {(settlementInfo?.platformConfirmed ||
+              settlementInfo?.licensorConfirmed ||
+              settlementInfo?.invoiced) && (
+              <div className="settlement-confirm-section">
+                <h4>确认记录</h4>
+                <div className="confirm-record-list">
+                  {settlementInfo?.platformConfirmed && (
+                    <div className="confirm-record platform">
+                      <div className="confirm-record-header">
+                        <span className="confirm-type">✓ 平台商务确认</span>
+                        <span className="confirm-time">
+                          {settlementInfo.platformConfirmedAt
+                            ? dayjs(settlementInfo.platformConfirmedAt).format('YYYY-MM-DD HH:mm')
+                            : ''}
+                        </span>
+                      </div>
+                      <div className="confirm-record-detail">
+                        <span>确认人：{settlementInfo.platformConfirmedBy || '-'}</span>
+                        {settlementInfo.platformNote && <span>备注：{settlementInfo.platformNote}</span>}
+                      </div>
+                    </div>
+                  )}
+                  {settlementInfo?.licensorConfirmed && (
+                    <div className="confirm-record licensor">
+                      <div className="confirm-record-header">
+                        <span className="confirm-type">✓ 版权方确认</span>
+                        <span className="confirm-time">
+                          {settlementInfo.licensorConfirmedAt
+                            ? dayjs(settlementInfo.licensorConfirmedAt).format('YYYY-MM-DD HH:mm')
+                            : ''}
+                        </span>
+                      </div>
+                      <div className="confirm-record-detail">
+                        <span>确认人：{settlementInfo.licensorConfirmedBy || '-'}</span>
+                        {settlementInfo.licensorNote && <span>备注：{settlementInfo.licensorNote}</span>}
+                      </div>
+                    </div>
+                  )}
+                  {settlementInfo?.invoiced && (
+                    <div className="confirm-record invoice">
+                      <div className="confirm-record-header">
+                        <span className="confirm-type">✓ 已开票</span>
+                        <span className="confirm-time">
+                          {settlementInfo.invoicedAt
+                            ? dayjs(settlementInfo.invoicedAt).format('YYYY-MM-DD HH:mm')
+                            : ''}
+                        </span>
+                      </div>
+                      <div className="confirm-record-detail">
+                        {settlementInfo.invoiceNo && <span>发票号：{settlementInfo.invoiceNo}</span>}
+                      </div>
+                    </div>
+                  )}
+                  {settlementInfo?.paid && (
+                    <div className="confirm-record paid">
+                      <div className="confirm-record-header">
+                        <span className="confirm-type">✓ 已付款</span>
+                        <span className="confirm-time">
+                          {settlementInfo.paidAt
+                            ? dayjs(settlementInfo.paidAt).format('YYYY-MM-DD HH:mm')
+                            : ''}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             <div className="settlement-data-section">
               <h4>数据明细</h4>
@@ -253,17 +445,132 @@ export default function ProjectSettlementView({
             <div className="settlement-signatures">
               <div className="signature-block">
                 <p>平台商务确认：</p>
-                <div className="signature-line"></div>
+                <div className="signature-line">
+                  {settlementInfo?.platformConfirmed && (
+                    <span className="signature-filled">
+                      {settlementInfo.platformConfirmedBy || ''}
+                      {settlementInfo.platformConfirmedAt
+                        ? ` · ${dayjs(settlementInfo.platformConfirmedAt).format('YYYY-MM-DD')}`
+                        : ''}
+                    </span>
+                  )}
+                </div>
                 <p className="signature-label">签字/盖章</p>
               </div>
               <div className="signature-block">
                 <p>版权方确认：</p>
-                <div className="signature-line"></div>
+                <div className="signature-line">
+                  {settlementInfo?.licensorConfirmed && (
+                    <span className="signature-filled">
+                      {settlementInfo.licensorConfirmedBy || ''}
+                      {settlementInfo.licensorConfirmedAt
+                        ? ` · ${dayjs(settlementInfo.licensorConfirmedAt).format('YYYY-MM-DD')}`
+                        : ''}
+                    </span>
+                  )}
+                </div>
                 <p className="signature-label">签字/盖章</p>
               </div>
             </div>
           </div>
         </div>
+
+        {showPlatformConfirm && (
+          <div className="modal-overlay inner-overlay" onClick={() => setShowPlatformConfirm(false)}>
+            <div className="modal modal-sm" onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header">
+                <h3 className="modal-title">平台商务确认</h3>
+              </div>
+              <div className="modal-body">
+                <p>请确认以下项目的结算数据已经核验无误：</p>
+                <p className="confirm-strong">
+                  {settlement.workName} — {settlement.licensor}
+                </p>
+                <p>
+                  有效券数：<strong>{settlement.validCouponCount}</strong> 张，
+                  应结金额：<strong className="amount">¥{settlement.totalAmount.toFixed(2)}</strong>
+                </p>
+                <div className="form-group">
+                  <label className="form-label">确认备注（可选）</label>
+                  <textarea
+                    className="form-textarea"
+                    value={platformNote}
+                    onChange={(e) => setPlatformNote(e.target.value)}
+                    placeholder="如：数据已核对无误，券码使用真实有效"
+                    rows={3}
+                  />
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button className="btn btn-default" onClick={() => setShowPlatformConfirm(false)}>
+                  取消
+                </button>
+                <button className="btn btn-primary" onClick={doPlatformConfirm}>
+                  确认
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {showLicensorConfirm && (
+          <div className="modal-overlay inner-overlay" onClick={() => setShowLicensorConfirm(false)}>
+            <div className="modal modal-sm" onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header">
+                <h3 className="modal-title">版权方确认登记</h3>
+              </div>
+              <div className="modal-body">
+                <p>登记版权方的确认信息：</p>
+                <div className="form-group">
+                  <label className="form-label">版权方确认人</label>
+                  <input
+                    className="form-input"
+                    value={licensorNote}
+                    onChange={(e) => setLicensorNote(e.target.value)}
+                    placeholder="如：某某文化-王经理"
+                  />
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button className="btn btn-default" onClick={() => setShowLicensorConfirm(false)}>
+                  取消
+                </button>
+                <button className="btn btn-primary" onClick={doLicensorConfirm}>
+                  登记确认
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {showInvoice && (
+          <div className="modal-overlay inner-overlay" onClick={() => setShowInvoice(false)}>
+            <div className="modal modal-sm" onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header">
+                <h3 className="modal-title">登记开票信息</h3>
+              </div>
+              <div className="modal-body">
+                <div className="form-group">
+                  <label className="form-label">发票编号</label>
+                  <input
+                    className="form-input"
+                    value={invoiceNo}
+                    onChange={(e) => setInvoiceNo(e.target.value)}
+                    placeholder="如：FP-2026-0620-0001"
+                  />
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button className="btn btn-default" onClick={() => setShowInvoice(false)}>
+                  取消
+                </button>
+                <button className="btn btn-primary" onClick={doInvoice}>
+                  登记
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )

@@ -9,6 +9,8 @@ import type {
   ReviewStatus,
   ProjectSettlement,
   ProjectStatus,
+  SettlementConfirmStatus,
+  SettlementConfirmation,
 } from '../types'
 import { generateMockData } from '../data/mockData'
 import dayjs from 'dayjs'
@@ -23,7 +25,7 @@ interface AppState {
   setActiveTab: (tab: 'projects' | 'verification' | 'settlement') => void
   setSelectedProjectId: (id: string | null) => void
 
-  addProject: (project: Omit<Project, 'id' | 'createdAt' | 'updatedAt' | 'status'>) => void
+  addProject: (project: Omit<Project, 'id' | 'createdAt' | 'updatedAt' | 'status' | 'settlement'>) => void
   updateProject: (id: string, updates: Partial<Project>) => void
   deleteProject: (id: string) => void
   endProject: (id: string) => void
@@ -39,6 +41,14 @@ interface AppState {
   ) => ImportPreviewResult
   confirmImport: (preview: ImportPreviewResult, projectId: string) => ImportBatch
   getImportBatches: (projectId: string) => ImportBatch[]
+  revokeImportBatch: (batchId: string, note?: string) => void
+  getBatchDetails: (batchId: string) => {
+    batch: ImportBatch
+    details: CouponDetail[]
+    duplicateRows: CouponDetail[]
+    missingFieldRows: CouponDetail[]
+    normalRows: CouponDetail[]
+  } | null
 
   reviewCoupon: (
     detailId: string,
@@ -55,6 +65,16 @@ interface AppState {
   generateSettlement: () => SettlementSummary
   generateProjectSettlement: (projectId: string) => ProjectSettlement | null
 
+  updateSettlementConfirmation: (
+    projectId: string,
+    updates: Partial<SettlementConfirmation> & {
+      action?: 'platform_confirm' | 'licensor_confirm' | 'invoice' | 'pay' | 'unconfirm'
+      note?: string
+      by?: string
+    }
+  ) => void
+  computeCurrentSettlementStatus: (s?: SettlementConfirmation) => SettlementConfirmStatus
+
   loadMockData: () => void
 }
 
@@ -62,34 +82,170 @@ const generateId = () => Math.random().toString(36).substring(2, 11)
 
 const fieldAliases: Record<string, string> = {
   券码: 'couponCode',
+  '券 码': 'couponCode',
+  券号: 'couponCode',
+  优惠码: 'couponCode',
   couponCode: 'couponCode',
   coupon_code: 'couponCode',
+  CouponCode: 'couponCode',
+  COUPON_CODE: 'couponCode',
+  coupon: 'couponCode',
+  code: 'couponCode',
+  CODE: 'couponCode',
+
   作品: 'workName',
   作品名称: 'workName',
+  作品名: 'workName',
+  漫画: 'workName',
+  漫画名称: 'workName',
   workName: 'workName',
   work_name: 'workName',
+  WorkName: 'workName',
+  WORK_NAME: 'workName',
+  work: 'workName',
+  title: 'workName',
+
   章节: 'chapter',
+  章节名称: 'chapter',
+  章节号: 'chapter',
+  话: 'chapter',
   chapter: 'chapter',
+  Chapter: 'chapter',
+  CHAPTER: 'chapter',
+  chapterName: 'chapter',
+  chapter_name: 'chapter',
+  section: 'chapter',
+  episode: 'chapter',
+
   渠道: 'channel',
+  投放渠道: 'channel',
+  分发渠道: 'channel',
+  来源: 'channel',
+  来源渠道: 'channel',
   channel: 'channel',
+  Channel: 'channel',
+  CHANNEL: 'channel',
+  source: 'channel',
+  Source: 'channel',
+  SOURCE: 'channel',
+
   领取时间: 'claimedAt',
+  领取日期: 'claimedAt',
+  发放时间: 'claimedAt',
+  发券时间: 'claimedAt',
   claimedAt: 'claimedAt',
+  ClaimedAt: 'claimedAt',
+  CLAIMED_AT: 'claimedAt',
   claim_time: 'claimedAt',
+  claimTime: 'claimedAt',
+  claimed_at: 'claimedAt',
+  claimAt: 'claimedAt',
+  distributeTime: 'claimedAt',
+  distribute_time: 'claimedAt',
+  核销时间: 'claimedAt',
+
   阅读时间: 'readAt',
+  阅读日期: 'readAt',
+  首次阅读: 'readAt',
+  实际阅读: 'readAt',
   readAt: 'readAt',
+  ReadAt: 'readAt',
+  READ_AT: 'readAt',
   read_time: 'readAt',
+  readTime: 'readAt',
+  read_at: 'readAt',
+  readingTime: 'readAt',
+  reading_time: 'readAt',
+
   用户ID: 'userId',
+  '用户 ID': 'userId',
+  用户id: 'userId',
+  用户编号: 'userId',
+  账号: 'userId',
+  账号ID: 'userId',
   userId: 'userId',
+  UserId: 'userId',
+  USER_ID: 'userId',
   user_id: 'userId',
+  user: 'userId',
+  UID: 'userId',
+  uid: 'userId',
+  account: 'userId',
+  accountId: 'userId',
+  account_id: 'userId',
+}
+
+const requiredMappedFields = ['couponCode', 'chapter', 'channel', 'claimedAt', 'userId']
+const requiredFieldDisplayNames: Record<string, string[]> = {
+  couponCode: ['券码', 'couponCode', 'coupon_code'],
+  chapter: ['章节', 'chapter'],
+  channel: ['渠道', 'channel', 'source'],
+  claimedAt: ['领取时间', 'claimedAt', 'claim_time'],
+  userId: ['用户ID', 'userId', 'user_id'],
 }
 
 const defaultReviewCriteria = [
-  '排除重复领取记录（同一用户/设备多次领取同一券码）',
-  '排除异常领取记录（设备异常、IP异常等系统判定的风险行为）',
-  '仅统计实际产生阅读行为的有效券码',
-  '商务复核通过的异常记录可计入结算，剔除的记录排除',
-  '复核状态为"待复核"的记录暂不计入，需先完成复核',
+  '仅统计复核状态为"通过"且产生实际阅读行为的券码',
+  '重复领取和异常领取的券码，需人工复核通过后方可计入结算',
+  '复核状态为"待复核"的异常/重复记录，暂不计入有效券数（按剔除处理）',
+  '复核状态为"剔除"的记录，一律排除在结算范围外',
+  '无实际阅读记录的券码不计入有效使用',
 ]
+
+const resolveRowValue = (row: any, mappedKey: string, fieldMapping: Record<string, string>): any => {
+  for (const originalCol of Object.keys(fieldMapping)) {
+    if (fieldMapping[originalCol] === mappedKey) {
+      return row[originalCol]
+    }
+  }
+  return undefined
+}
+
+const buildFieldMapping = (detectedFields: string[]): Record<string, string> => {
+  const mapping: Record<string, string> = {}
+  detectedFields.forEach((f) => {
+    const key = String(f).trim()
+    if (fieldAliases[key]) {
+      mapping[f] = fieldAliases[key]
+    } else {
+      const normalized = key.replace(/[\s\-]/g, '')
+      for (const alias of Object.keys(fieldAliases)) {
+        if (alias.replace(/[\s\-]/g, '') === normalized) {
+          mapping[f] = fieldAliases[alias]
+          break
+        }
+      }
+    }
+  })
+  return mapping
+}
+
+const calculateSettlementStatus = (s?: SettlementConfirmation): SettlementConfirmStatus => {
+  if (!s) return 'unconfirmed'
+  if (s.paid) return 'paid'
+  if (s.invoiced) return 'invoiced'
+  if (s.licensorConfirmed) return 'licensor_confirmed'
+  if (s.platformConfirmed) return 'platform_confirmed'
+  return 'unconfirmed'
+}
+
+const createEmptySettlement = (): SettlementConfirmation => ({
+  platformConfirmed: false,
+  licensorConfirmed: false,
+  invoiced: false,
+  paid: false,
+  currentStatus: 'unconfirmed',
+})
+
+const isCouponValidForSettlement = (d: CouponDetail): boolean => {
+  if (!d.readAt) return false
+  if (d.reviewStatus === 'rejected') return false
+  if (d.reviewStatus === 'approved') return true
+  if (d.reviewStatus === 'pending') {
+    return !d.isDuplicate && !d.isAbnormal
+  }
+  return false
+}
 
 export const useAppStore = create<AppState>((set, get) => ({
   projects: [],
@@ -109,6 +265,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       status: 'pending',
       createdAt: now,
       updatedAt: now,
+      settlement: createEmptySettlement(),
     }
     set((state) => ({
       projects: [...state.projects, newProject],
@@ -120,7 +277,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     const now = new Date().toISOString()
     set((state) => ({
       projects: state.projects.map((p) =>
-        p.id === id ? { ...p, ...updates, updatedAt: now } : p
+        p.id === id
+          ? {
+              ...p,
+              ...updates,
+              updatedAt: now,
+              settlement: p.settlement || createEmptySettlement(),
+            }
+          : p
       ),
     }))
     get().refreshProjectStatuses()
@@ -139,7 +303,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     const now = new Date().toISOString()
     set((state) => ({
       projects: state.projects.map((p) =>
-        p.id === id ? { ...p, status: 'ended' as ProjectStatus, endedAt: now, updatedAt: now } : p
+        p.id === id
+          ? {
+              ...p,
+              status: 'ended' as ProjectStatus,
+              endedAt: now,
+              updatedAt: now,
+              settlement: p.settlement || createEmptySettlement(),
+            }
+          : p
       ),
     }))
   },
@@ -149,7 +321,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({
       projects: state.projects.map((p) =>
         p.id === id
-          ? { ...p, status: 'settled' as ProjectStatus, settledAt: now, updatedAt: now }
+          ? {
+              ...p,
+              status: 'settled' as ProjectStatus,
+              settledAt: now,
+              updatedAt: now,
+              settlement: p.settlement || createEmptySettlement(),
+            }
           : p
       ),
     }))
@@ -185,10 +363,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (project.status !== 'ended' && project.status !== 'settled') {
       return { can: false, reason: '项目尚未结束，无法生成结算' }
     }
-    const details = get().couponDetails.filter((d) => d.projectId === projectId)
-    const validRead = details.filter(
-      (d) => d.readAt && !d.isDuplicate && !d.isAbnormal && d.reviewStatus !== 'rejected'
+    const activeBatches = get().importBatches.filter(
+      (b) => b.projectId === projectId && !b.revoked
     )
+    const activeBatchIds = new Set(activeBatches.map((b) => b.id))
+    const details = get().couponDetails.filter(
+      (d) => d.projectId === projectId && activeBatchIds.has(d.importBatchId)
+    )
+    const validRead = details.filter(isCouponValidForSettlement)
     if (validRead.length === 0) {
       return { can: false, reason: '暂无有效阅读数据' }
     }
@@ -211,15 +393,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     const totalRows = fileData.length
 
     const detectedFields = Object.keys(fileData[0] || {})
-    const fieldMapping: Record<string, string> = {}
-    detectedFields.forEach((f) => {
-      if (fieldAliases[f]) {
-        fieldMapping[f] = fieldAliases[f]
+    const fieldMapping = buildFieldMapping(detectedFields)
+    const mappedKeys = new Set(Object.values(fieldMapping))
+
+    const missingFields: string[] = []
+    requiredMappedFields.forEach((mappedKey) => {
+      if (!mappedKeys.has(mappedKey)) {
+        const displayNames = requiredFieldDisplayNames[mappedKey] || [mappedKey]
+        missingFields.push(displayNames.join('/'))
       }
     })
-
-    const requiredOriginalFields = ['券码', '章节', '渠道', '领取时间', '用户ID']
-    const missingFields = requiredOriginalFields.filter((f) => !detectedFields.includes(f))
 
     const emptyFields: Record<string, number> = {}
     detectedFields.forEach((f) => {
@@ -234,8 +417,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     const duplicateInFile: string[] = []
     const duplicateInSystem: string[] = []
 
+    const existingCodeSet = new Set(existingCouponCodes)
+
     fileData.forEach((row) => {
-      const code = String(row['券码'] || row['couponCode'] || '').trim()
+      const code = String(
+        resolveRowValue(row, 'couponCode', fieldMapping) || ''
+      ).trim()
       if (!code) return
 
       if (seenCodesInFile.has(code)) {
@@ -243,20 +430,34 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       seenCodesInFile.add(code)
 
-      if (existingCouponCodes.includes(code)) {
+      if (existingCodeSet.has(code)) {
         if (!duplicateInSystem.includes(code)) duplicateInSystem.push(code)
       }
 
-      const readAtRaw = row['阅读时间'] || row['readAt'] || null
-      const userId = String(row['用户ID'] || row['userId'] || '').trim()
+      const readAtRaw = resolveRowValue(row, 'readAt', fieldMapping) || null
+      const userId = String(
+        resolveRowValue(row, 'userId', fieldMapping) || ''
+      ).trim()
+      const chapter = String(
+        resolveRowValue(row, 'chapter', fieldMapping) || ''
+      ).trim()
+      const channel = String(
+        resolveRowValue(row, 'channel', fieldMapping) || ''
+      ).trim()
+      const claimedAt = String(
+        resolveRowValue(row, 'claimedAt', fieldMapping) || new Date().toISOString()
+      )
+      const workName = String(
+        resolveRowValue(row, 'workName', fieldMapping) || project?.workName || ''
+      ).trim()
 
       parsedData.push({
         projectId,
         couponCode: code,
-        workName: String(row['作品'] || row['workName'] || project?.workName || '').trim(),
-        chapter: String(row['章节'] || row['chapter'] || '').trim(),
-        channel: String(row['渠道'] || row['channel'] || '').trim(),
-        claimedAt: String(row['领取时间'] || row['claimedAt'] || new Date().toISOString()),
+        workName,
+        chapter,
+        channel,
+        claimedAt,
         readAt: readAtRaw ? String(readAtRaw) : null,
         userId,
         isDuplicate: duplicateInFile.includes(code) || duplicateInSystem.includes(code),
@@ -297,20 +498,29 @@ export const useAppStore = create<AppState>((set, get) => ({
     )
 
     const existingCodes = new Set(
-      get().couponDetails.filter((d) => d.projectId === projectId).map((d) => d.couponCode)
+      get()
+        .couponDetails.filter((d) => d.projectId === projectId)
+        .map((d) => d.couponCode)
     )
 
+    let dupCount = 0
+    let missingFieldCount = 0
+    let pendingCount = 0
+
     const finalDetails: CouponDetail[] = validData.map((d) => {
-      const isDup =
-        d.isDuplicate || existingCodes.has(d.couponCode)
+      const isDup = d.isDuplicate || existingCodes.has(d.couponCode)
       const isAbnormal = false
+      const hasMissingField = !d.chapter || !d.channel || !d.userId
+      if (isDup) dupCount++
+      if (hasMissingField) missingFieldCount++
+      if (isDup || isAbnormal) pendingCount++
       return {
         ...d,
         id: generateId(),
         importBatchId: batchId,
         isDuplicate: isDup,
         isAbnormal,
-        reviewStatus: (isDup || isAbnormal) ? 'pending' : 'approved',
+        reviewStatus: isDup || isAbnormal ? 'pending' : 'approved',
       }
     })
 
@@ -324,8 +534,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       duplicateInFile: preview.duplicateInFile.length,
       duplicateInSystem: preview.duplicateInSystem.length,
       missingFields: preview.missingFields,
+      emptyFields: preview.emptyFields,
       fieldMapping: preview.fieldMapping,
       confirmed: true,
+      revoked: false,
+      detailStats: {
+        totalImported: finalDetails.length,
+        duplicates: dupCount,
+        missingFieldRows: missingFieldCount,
+        normalRows: finalDetails.length - dupCount - missingFieldCount,
+        pendingReview: pendingCount,
+      },
     }
 
     set((state) => ({
@@ -337,7 +556,39 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   getImportBatches: (projectId) => {
-    return get().importBatches.filter((b) => b.projectId === projectId)
+    return get()
+      .importBatches.filter((b) => b.projectId === projectId)
+      .sort((a, b) => new Date(b.importedAt).getTime() - new Date(a.importedAt).getTime())
+  },
+
+  revokeImportBatch: (batchId, note) => {
+    const now = new Date().toISOString()
+    set((state) => ({
+      importBatches: state.importBatches.map((b) =>
+        b.id === batchId
+          ? {
+              ...b,
+              revoked: true,
+              revokedAt: now,
+              revokedBy: 'current_user',
+              revokeNote: note || b.revokeNote,
+            }
+          : b
+      ),
+    }))
+  },
+
+  getBatchDetails: (batchId) => {
+    const batch = get().importBatches.find((b) => b.id === batchId)
+    if (!batch) return null
+    const details = get().couponDetails.filter((d) => d.importBatchId === batchId)
+    return {
+      batch,
+      details,
+      duplicateRows: details.filter((d) => d.isDuplicate),
+      missingFieldRows: details.filter((d) => !d.chapter || !d.channel || !d.userId),
+      normalRows: details.filter((d) => !d.isDuplicate && !d.isAbnormal && d.chapter && d.channel),
+    }
   },
 
   reviewCoupon: (detailId, status, note) => {
@@ -376,7 +627,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   getVerificationStats: (projectId) => {
-    const details = get().couponDetails.filter((d) => d.projectId === projectId)
+    const activeBatches = get().importBatches.filter(
+      (b) => b.projectId === projectId && !b.revoked
+    )
+    const activeBatchIds = new Set(activeBatches.map((b) => b.id))
+    const details = get().couponDetails.filter(
+      (d) => d.projectId === projectId && activeBatchIds.has(d.importBatchId)
+    )
 
     const stats: VerificationStats = {
       totalClaimed: details.length,
@@ -391,44 +648,52 @@ export const useAppStore = create<AppState>((set, get) => ({
       byChannel: {},
     }
 
-    const isValid = (d: CouponDetail) =>
-      d.readAt && !d.isDuplicate && !d.isAbnormal && d.reviewStatus !== 'rejected'
-
     details.forEach((d) => {
       if (!stats.byWork[d.workName]) {
         stats.byWork[d.workName] = { claimed: 0, read: 0, valid: 0 }
       }
       stats.byWork[d.workName].claimed++
       if (d.readAt) stats.byWork[d.workName].read++
-      if (isValid(d)) stats.byWork[d.workName].valid++
+      if (isCouponValidForSettlement(d)) stats.byWork[d.workName].valid++
 
       if (!stats.byChapter[d.chapter]) {
         stats.byChapter[d.chapter] = { claimed: 0, read: 0, valid: 0 }
       }
       stats.byChapter[d.chapter].claimed++
       if (d.readAt) stats.byChapter[d.chapter].read++
-      if (isValid(d)) stats.byChapter[d.chapter].valid++
+      if (isCouponValidForSettlement(d)) stats.byChapter[d.chapter].valid++
 
       if (!stats.byChannel[d.channel]) {
         stats.byChannel[d.channel] = { claimed: 0, read: 0, valid: 0 }
       }
       stats.byChannel[d.channel].claimed++
       if (d.readAt) stats.byChannel[d.channel].read++
-      if (isValid(d)) stats.byChannel[d.channel].valid++
+      if (isCouponValidForSettlement(d)) stats.byChannel[d.channel].valid++
     })
 
     return stats
   },
 
   generateSettlement: () => {
-    const { projects, couponDetails } = get()
+    const { projects, couponDetails, importBatches } = get()
     const items = projects
       .filter((p) => p.status === 'ended' || p.status === 'settled')
       .map((p) => {
-        const projectDetails = couponDetails.filter((d) => d.projectId === p.id)
-        const duplicateExcluded = projectDetails.filter((d) => d.isDuplicate).length
+        const activeBatchIds = new Set(
+          importBatches.filter((b) => b.projectId === p.id && !b.revoked).map((b) => b.id)
+        )
+        const projectDetails = couponDetails.filter(
+          (d) => d.projectId === p.id && activeBatchIds.has(d.importBatchId)
+        )
+
+        const duplicateExcluded = projectDetails.filter(
+          (d) => d.isDuplicate && d.reviewStatus !== 'approved'
+        ).length
         const abnormalExcluded = projectDetails.filter(
-          (d) => d.isAbnormal && !d.isDuplicate
+          (d) => d.isAbnormal && !d.isDuplicate && d.reviewStatus !== 'approved'
+        ).length
+        const reviewPending = projectDetails.filter(
+          (d) => d.reviewStatus === 'pending' && (d.isDuplicate || d.isAbnormal)
         ).length
         const reviewRejected = projectDetails.filter(
           (d) => d.reviewStatus === 'rejected'
@@ -437,13 +702,12 @@ export const useAppStore = create<AppState>((set, get) => ({
           (d) => d.reviewStatus === 'approved'
         ).length
         const noReadExcluded = projectDetails.filter(
-          (d) => !d.readAt && !d.isDuplicate && !d.isAbnormal && d.reviewStatus !== 'rejected'
+          (d) => !d.readAt && d.reviewStatus !== 'rejected' && !(d.isDuplicate && d.reviewStatus === 'approved')
         ).length
 
-        const validCount = projectDetails.filter(
-          (d) =>
-            d.readAt && !d.isDuplicate && !d.isAbnormal && d.reviewStatus !== 'rejected'
-        ).length
+        const validCount = projectDetails.filter(isCouponValidForSettlement).length
+        const settlement = p.settlement || createEmptySettlement()
+        const confirmStatus = calculateSettlementStatus(settlement)
 
         return {
           id: p.id,
@@ -456,9 +720,16 @@ export const useAppStore = create<AppState>((set, get) => ({
           activityPeriod: `${p.activityStartDate} ~ ${p.activityEndDate}`,
           reviewApproved,
           reviewRejected,
+          reviewPending,
           duplicateExcluded,
           abnormalExcluded,
           noReadExcluded,
+          confirmStatus,
+          platformConfirmed: settlement.platformConfirmed,
+          licensorConfirmed: settlement.licensorConfirmed,
+          invoiced: settlement.invoiced,
+          paid: settlement.paid,
+          settlement,
         }
       })
       .filter((item) => item.validCouponCount > 0)
@@ -472,36 +743,40 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   generateProjectSettlement: (projectId) => {
-    const { projects, couponDetails } = get()
+    const { projects, couponDetails, importBatches } = get()
     const project = projects.find((p) => p.id === projectId)
     if (!project) return null
 
     const check = get().canGenerateSettlement(projectId)
     if (!check.can) return null
 
-    const projectDetails = couponDetails.filter((d) => d.projectId === projectId)
+    const activeBatchIds = new Set(
+      importBatches.filter((b) => b.projectId === projectId && !b.revoked).map((b) => b.id)
+    )
+    const projectDetails = couponDetails.filter(
+      (d) => d.projectId === projectId && activeBatchIds.has(d.importBatchId)
+    )
 
-    const duplicateExcluded = projectDetails.filter((d) => d.isDuplicate).length
+    const duplicateExcluded = projectDetails.filter(
+      (d) => d.isDuplicate && d.reviewStatus !== 'approved'
+    ).length
     const abnormalExcluded = projectDetails.filter(
-      (d) => d.isAbnormal && !d.isDuplicate
+      (d) => d.isAbnormal && !d.isDuplicate && d.reviewStatus !== 'approved'
     ).length
     const reviewPending = projectDetails.filter((d) => d.reviewStatus === 'pending').length
     const reviewApproved = projectDetails.filter((d) => d.reviewStatus === 'approved').length
     const reviewRejected = projectDetails.filter((d) => d.reviewStatus === 'rejected').length
     const noReadExcluded = projectDetails.filter(
-      (d) => !d.readAt && !d.isDuplicate && !d.isAbnormal && d.reviewStatus !== 'rejected'
+      (d) => !d.readAt && d.reviewStatus !== 'rejected' && !(d.isDuplicate && d.reviewStatus === 'approved')
     ).length
 
-    const validCount = projectDetails.filter(
-      (d) => d.readAt && !d.isDuplicate && !d.isAbnormal && d.reviewStatus !== 'rejected'
-    ).length
+    const validCount = projectDetails.filter(isCouponValidForSettlement).length
 
     const channelMap = new Map<string, { claimed: number; valid: number }>()
     const chapterMap = new Map<string, { claimed: number; valid: number }>()
 
     projectDetails.forEach((d) => {
-      const isValid =
-        d.readAt && !d.isDuplicate && !d.isAbnormal && d.reviewStatus !== 'rejected'
+      const isValid = isCouponValidForSettlement(d)
 
       if (!channelMap.has(d.channel)) {
         channelMap.set(d.channel, { claimed: 0, valid: 0 })
@@ -557,6 +832,59 @@ export const useAppStore = create<AppState>((set, get) => ({
       settlementNo: `JS${project.id.toUpperCase().slice(0, 6)}${dayjs().format('YYYYMMDDHHmm')}`,
     }
   },
+
+  updateSettlementConfirmation: (projectId, updates) => {
+    const now = new Date().toISOString()
+    const by = updates.by || 'current_user'
+    set((state) => ({
+      projects: state.projects.map((p) => {
+        if (p.id !== projectId) return p
+        const existing = p.settlement || createEmptySettlement()
+        let next: SettlementConfirmation = { ...existing }
+
+        switch (updates.action) {
+          case 'platform_confirm':
+            next.platformConfirmed = true
+            next.platformConfirmedAt = now
+            next.platformConfirmedBy = by
+            if (updates.note) next.platformNote = updates.note
+            break
+          case 'licensor_confirm':
+            next.licensorConfirmed = true
+            next.licensorConfirmedAt = now
+            next.licensorConfirmedBy = by
+            if (updates.note) next.licensorNote = updates.note
+            break
+          case 'invoice':
+            next.invoiced = true
+            next.invoicedAt = now
+            if (updates.invoiceNo) next.invoiceNo = updates.invoiceNo
+            break
+          case 'pay':
+            next.paid = true
+            next.paidAt = now
+            break
+          case 'unconfirm':
+            next = createEmptySettlement()
+            break
+        }
+
+        if (updates.platformNote !== undefined) next.platformNote = updates.platformNote
+        if (updates.licensorNote !== undefined) next.licensorNote = updates.licensorNote
+        if (updates.invoiceNo !== undefined) next.invoiceNo = updates.invoiceNo
+
+        next.currentStatus = calculateSettlementStatus(next)
+
+        return {
+          ...p,
+          settlement: next,
+          updatedAt: now,
+        }
+      }),
+    }))
+  },
+
+  computeCurrentSettlementStatus: (s) => calculateSettlementStatus(s),
 
   loadMockData: () => {
     const mockData = generateMockData()
