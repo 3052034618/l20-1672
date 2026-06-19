@@ -66,6 +66,15 @@ export interface CouponDetail {
   reviewedBy?: string
 }
 
+export interface SkippedRow {
+  rowIndex: number
+  rawRow: Record<string, any>
+  couponCode?: string
+  identifiedFields: Record<string, string>
+  missingFields: string[]
+  skipReason: string
+}
+
 export interface ImportBatch {
   id: string
   projectId: string
@@ -90,6 +99,7 @@ export interface ImportBatch {
     normalRows: number
     pendingReview: number
   }
+  skippedRows?: SkippedRow[]
 }
 
 export interface VerificationStats {
@@ -116,6 +126,7 @@ export interface ImportPreviewResult {
   fieldMapping: Record<string, string>
   sampleData: any[]
   parsedData: Omit<CouponDetail, 'id' | 'importBatchId' | 'reviewStatus'>[]
+  skippedRows: SkippedRow[]
 }
 
 export interface SettlementItem {

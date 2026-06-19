@@ -39,17 +39,22 @@ export default function SettlementSummary() {
     setSelectedProjectId,
     markProjectSettled,
     canGenerateSettlement,
+    couponDetails,
+    importBatches,
   } = useAppStore()
   const [showPrint, setShowPrint] = useState(false)
   const [viewingProjectId, setViewingProjectId] = useState<string | null>(null)
   const [confirmFilter, setConfirmFilter] = useState<ConfirmFilter>('all')
 
-  const settlement = useMemo(() => generateSettlement(), [generateSettlement])
+  const settlement = useMemo(
+    () => generateSettlement(),
+    [generateSettlement, projects, couponDetails, importBatches]
+  )
 
   const projectSettlement = useMemo(() => {
     if (!viewingProjectId) return null
     return generateProjectSettlement(viewingProjectId)
-  }, [viewingProjectId, generateProjectSettlement])
+  }, [viewingProjectId, generateProjectSettlement, couponDetails, importBatches])
 
   const viewingProject = projects.find((p) => p.id === viewingProjectId)
   const viewingSettlementInfo = viewingProject?.settlement

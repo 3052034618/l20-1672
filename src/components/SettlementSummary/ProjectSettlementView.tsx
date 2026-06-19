@@ -37,7 +37,13 @@ export default function ProjectSettlementView({
   const [showPlatformConfirm, setShowPlatformConfirm] = useState(false)
   const [showLicensorConfirm, setShowLicensorConfirm] = useState(false)
   const [showInvoice, setShowInvoice] = useState(false)
+  const [platformConfirmedBy, setPlatformConfirmedBy] = useState(
+    settlementInfo?.platformConfirmedBy || ''
+  )
   const [platformNote, setPlatformNote] = useState(settlementInfo?.platformNote || '')
+  const [licensorConfirmedBy, setLicensorConfirmedBy] = useState(
+    settlementInfo?.licensorConfirmedBy || ''
+  )
   const [licensorNote, setLicensorNote] = useState(settlementInfo?.licensorNote || '')
   const [invoiceNo, setInvoiceNo] = useState(settlementInfo?.invoiceNo || '')
 
@@ -130,19 +136,27 @@ export default function ProjectSettlementView({
   }
 
   const doPlatformConfirm = () => {
+    if (!platformConfirmedBy.trim()) {
+      alert('请填写平台确认人')
+      return
+    }
     updateSettlementConfirmation(settlement.projectId, {
       action: 'platform_confirm',
       note: platformNote.trim() || undefined,
-      by: 'biz_zhang',
+      by: platformConfirmedBy.trim(),
     })
     setShowPlatformConfirm(false)
   }
 
   const doLicensorConfirm = () => {
+    if (!licensorConfirmedBy.trim()) {
+      alert('请填写版权方确认人')
+      return
+    }
     updateSettlementConfirmation(settlement.projectId, {
       action: 'licensor_confirm',
       note: licensorNote.trim() || undefined,
-      by: 'licensor_sign',
+      by: licensorConfirmedBy.trim(),
     })
     setShowLicensorConfirm(false)
   }
@@ -491,6 +505,15 @@ export default function ProjectSettlementView({
                   应结金额：<strong className="amount">¥{settlement.totalAmount.toFixed(2)}</strong>
                 </p>
                 <div className="form-group">
+                  <label className="form-label">平台确认人</label>
+                  <input
+                    className="form-input"
+                    value={platformConfirmedBy}
+                    onChange={(e) => setPlatformConfirmedBy(e.target.value)}
+                    placeholder="如：商务-张三"
+                  />
+                </div>
+                <div className="form-group">
                   <label className="form-label">确认备注（可选）</label>
                   <textarea
                     className="form-textarea"
@@ -525,9 +548,19 @@ export default function ProjectSettlementView({
                   <label className="form-label">版权方确认人</label>
                   <input
                     className="form-input"
+                    value={licensorConfirmedBy}
+                    onChange={(e) => setLicensorConfirmedBy(e.target.value)}
+                    placeholder="如：某某文化-王经理"
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">版权方备注（可选）</label>
+                  <textarea
+                    className="form-textarea"
                     value={licensorNote}
                     onChange={(e) => setLicensorNote(e.target.value)}
-                    placeholder="如：某某文化-王经理"
+                    placeholder="如：已核对确认，结算金额无误"
+                    rows={2}
                   />
                 </div>
               </div>

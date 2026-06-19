@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react'
 import { useAppStore } from '../../store/useAppStore'
 import dayjs from 'dayjs'
+import type { CouponDetail, SkippedRow } from '../../types'
 
 interface Props {
   batchId: string
@@ -22,28 +23,30 @@ export default function BatchDetailModal({ batchId, onClose }: Props) {
 
   const details = result?.details || []
   const duplicateRows = result?.duplicateRows || []
-  const missingRows = result?.missingFieldRows || []
   const normalRows = result?.normalRows || []
   const pendingRows = details.filter((d) => d.reviewStatus === 'pending')
+  const skippedRows = result?.skippedRows || []
   const batch = result?.batch
 
-  const filteredRows = useMemo(() => {
+  const isSkippedTab = tab === 'missing'
+  const displayRows = useMemo(() => {
+    if (isSkippedTab) return skippedRows
     switch (tab) {
       case 'normal':
         return normalRows
       case 'duplicate':
         return duplicateRows
-      case 'missing':
-        return missingRows
       case 'pending':
         return pendingRows
       default:
         return details
     }
-  }, [tab, details, normalRows, duplicateRows, missingRows, pendingRows])
+  }, [tab, isSkippedTab, details, normalRows, duplicateRows, pendingRows, skippedRows]) as Array<
+    CouponDetail | SkippedRow
+  >
 
-  const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize))
-  const pageRows = filteredRows.slice((page - 1) * pageSize, page * pageSize)
+  const totalPages = Math.max(1, Math.ceil(displayRows.length / pageSize))
+  const pageRows = displayRows.slice((page - 1) * pageSize, page * pageSize)
 
   if (!batch) return null
 
@@ -59,7 +62,7 @@ export default function BatchDetailModal({ batchId, onClose }: Props) {
     { key: 'all', label: '全部记录', count: details.length },
     { key: 'normal', label: '正常', count: normalRows.length, badge: 'success' },
     { key: 'duplicate', label: '重复', count: duplicateRows.length, badge: 'warning' },
-    { key: 'missing', label: '缺字段', count: missingRows.length, badge: 'danger' },
+    { key: 'missing', label: '缺字段/跳过', count: skippedRows.length, badge: 'danger' },
     { key: 'pending', label: '待复核', count: pendingRows.length, badge: 'review' },
   ]
 
@@ -127,6 +130,13 @@ export default function BatchDetailModal({ batchId, onClose }: Props) {
           </div>
         </div>
 
+        {skippedRows.length > 0 && (
+          <div className="alert alert-danger">
+            <strong>被跳过/缺字段记录：</strong>
+            共 {skippedRows.length} 行未成功写入，可在下方"缺字段/跳过"Tab 中查看具体原因
+          </div>
+        )}
+
         {batch.missingFields && batch.missingFields.length > 0 && (
           <div className="alert alert-danger">
             <strong>缺失字段警告：</strong>
@@ -175,55 +185,112 @@ export default function BatchDetailModal({ batchId, onClose }: Props) {
         </div>
 
         <div className="batch-table-wrap">
-          <table className="data-table data-table-sm">
-            <thead>
-              <tr>
-                <th>券码</th>
-                <th>章节</th>
-                <th>渠道</th>
-                <th>用户ID</th>
-                <th>系统标记</th>
-                <th>复核状态</th>
-                <th>备注</th>
-              </tr>
-            </thead>
-            <tbody>
-              {pageRows.map((d) => (
-                <tr key={d.id}>
-                  <td className="code-col">{d.couponCode}</td>
-                  <td>{d.chapter || '-'}</td>
-                  <td>{d.channel || '-'}</td>
-                  <td className="code-col">{d.userId}</td>
-                  <td>
-                    {d.isDuplicate && <span className="tag tag-warning">重复</span>}
-                    {d.isAbnormal && <span className="tag tag-danger">异常</span>}
-                    {!d.isDuplicate && !d.isAbnormal && (
-                      <span className="tag tag-success">正常</span>
-                    )}
-                  </td>
-                  <td>
-                    {d.reviewStatus === 'pending' && (
-                      <span className="tag tag-review">待复核</span>
-                    )}
-                    {d.reviewStatus === 'approved' && (
-                      <span className="tag tag-success">通过</span>
-                    )}
-                    {d.reviewStatus === 'rejected' && (
-                      <span className="tag tag-danger">剔除</span>
-                    )}
-                  </td>
-                  <td className="note-col">{d.reviewNote || '-'}</td>
-                </tr>
-              ))}
-              {pageRows.length === 0 && (
+          {isSkippedTab ? (
+            <table className="data-table data-table-sm">
+              <thead>
                 <tr>
-                  <td colSpan={7} className="empty-cell">
-                    暂无记录
-                  </td>
+                  <th style={{ width: 60 }}>行号</th>
+                  <th>券码</th>
+                  <th>已识别字段</th>
+                  <th>缺失字段</th>
+                  <th>跳过原因</th>
                 </tr>
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {pageRows.map((r) => {
+                  const row = r as SkippedRow
+                  return (
+                    <tr key={`skip-${row.rowIndex}`}>
+                      <td>{row.rowIndex + 1}</td>
+                      <td className="code-col">{row.couponCode || <em className="text-muted">—</em>}</td>
+                      <td className="note-col">
+                        {Object.keys(row.identifiedFields).length > 0
+                          ? Object.entries(row.identifiedFields)
+                              .map(([k, v]) => `${k}:${v}`)
+                              .join('；')
+                          : <em className="text-muted">无</em>}
+                      </td>
+                      <td>
+                        {row.missingFields.length > 0 ? (
+                          row.missingFields.map((f) => (
+                            <span key={f} className="tag tag-danger" style={{ marginRight: 4 }}>
+                              {f}
+                            </span>
+                          ))
+                        ) : (
+                          <em className="text-muted">—</em>
+                        )}
+                      </td>
+                      <td className="note-col">
+                        <span className="tag tag-danger" style={{ marginRight: 4 }}>跳过</span>
+                        {row.skipReason}
+                      </td>
+                    </tr>
+                  )
+                })}
+                {pageRows.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="empty-cell">
+                      暂无跳过记录
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          ) : (
+            <table className="data-table data-table-sm">
+              <thead>
+                <tr>
+                  <th>券码</th>
+                  <th>章节</th>
+                  <th>渠道</th>
+                  <th>用户ID</th>
+                  <th>系统标记</th>
+                  <th>复核状态</th>
+                  <th>备注</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pageRows.map((d) => {
+                  const row = d as CouponDetail
+                  return (
+                    <tr key={row.id}>
+                      <td className="code-col">{row.couponCode}</td>
+                      <td>{row.chapter || '-'}</td>
+                      <td>{row.channel || '-'}</td>
+                      <td className="code-col">{row.userId}</td>
+                      <td>
+                        {row.isDuplicate && <span className="tag tag-warning">重复</span>}
+                        {row.isAbnormal && <span className="tag tag-danger">异常</span>}
+                        {!row.isDuplicate && !row.isAbnormal && (
+                          <span className="tag tag-success">正常</span>
+                        )}
+                      </td>
+                      <td>
+                        {row.reviewStatus === 'pending' && (
+                          <span className="tag tag-review">待复核</span>
+                        )}
+                        {row.reviewStatus === 'approved' && (
+                          <span className="tag tag-success">通过</span>
+                        )}
+                        {row.reviewStatus === 'rejected' && (
+                          <span className="tag tag-danger">剔除</span>
+                        )}
+                      </td>
+                      <td className="note-col">{row.reviewNote || '-'}</td>
+                    </tr>
+                  )
+                })}
+                {pageRows.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="empty-cell">
+                      暂无记录
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          )}
         </div>
 
         {totalPages > 1 && (
@@ -236,7 +303,7 @@ export default function BatchDetailModal({ batchId, onClose }: Props) {
               上一页
             </button>
             <span className="page-info">
-              第 {page} / {totalPages} 页（共 {filteredRows.length} 条）
+              第 {page} / {totalPages} 页（共 {displayRows.length} 条）
             </span>
             <button
               className="btn-page"

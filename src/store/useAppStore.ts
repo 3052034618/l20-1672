@@ -11,6 +11,7 @@ import type {
   ProjectStatus,
   SettlementConfirmStatus,
   SettlementConfirmation,
+  SkippedRow,
 } from '../types'
 import { generateMockData } from '../data/mockData'
 import dayjs from 'dayjs'
@@ -48,6 +49,7 @@ interface AppState {
     duplicateRows: CouponDetail[]
     missingFieldRows: CouponDetail[]
     normalRows: CouponDetail[]
+    skippedRows: SkippedRow[]
   } | null
 
   reviewCoupon: (
@@ -416,14 +418,50 @@ export const useAppStore = create<AppState>((set, get) => ({
     const seenCodesInFile = new Set<string>()
     const duplicateInFile: string[] = []
     const duplicateInSystem: string[] = []
+    const skippedRows: SkippedRow[] = []
 
     const existingCodeSet = new Set(existingCouponCodes)
 
-    fileData.forEach((row) => {
+    fileData.forEach((row, idx) => {
       const code = String(
         resolveRowValue(row, 'couponCode', fieldMapping) || ''
       ).trim()
-      if (!code) return
+
+      const identifiedFields: Record<string, string> = {}
+      const missingFields: string[] = []
+      requiredMappedFields.forEach((mappedKey) => {
+        const val = resolveRowValue(row, mappedKey, fieldMapping)
+        if (val && String(val).trim()) {
+          identifiedFields[mappedKey] = String(val).trim()
+        } else {
+          missingFields.push(requiredFieldDisplayNames[mappedKey]?.join('/') || mappedKey)
+        }
+      })
+
+      const hasMissing = missingFields.length > 0
+
+      if (!code) {
+        skippedRows.push({
+          rowIndex: idx,
+          rawRow: row,
+          identifiedFields,
+          missingFields,
+          skipReason: '缺少券码字段或券码为空',
+        })
+        return
+      }
+
+      if (hasMissing) {
+        skippedRows.push({
+          rowIndex: idx,
+          rawRow: row,
+          couponCode: code,
+          identifiedFields,
+          missingFields,
+          skipReason: `缺少必填字段：${missingFields.join('、')}`,
+        })
+        return
+      }
 
       if (seenCodesInFile.has(code)) {
         if (!duplicateInFile.includes(code)) duplicateInFile.push(code)
@@ -435,18 +473,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
 
       const readAtRaw = resolveRowValue(row, 'readAt', fieldMapping) || null
-      const userId = String(
-        resolveRowValue(row, 'userId', fieldMapping) || ''
-      ).trim()
-      const chapter = String(
-        resolveRowValue(row, 'chapter', fieldMapping) || ''
-      ).trim()
-      const channel = String(
-        resolveRowValue(row, 'channel', fieldMapping) || ''
-      ).trim()
-      const claimedAt = String(
-        resolveRowValue(row, 'claimedAt', fieldMapping) || new Date().toISOString()
-      )
+      const userId = identifiedFields['userId'] || ''
+      const chapter = identifiedFields['chapter'] || ''
+      const channel = identifiedFields['channel'] || ''
+      const claimedAt = identifiedFields['claimedAt'] || new Date().toISOString()
       const workName = String(
         resolveRowValue(row, 'workName', fieldMapping) || project?.workName || ''
       ).trim()
@@ -486,6 +516,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       fieldMapping,
       sampleData,
       parsedData,
+      skippedRows,
     }
   },
 
@@ -545,6 +576,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         normalRows: finalDetails.length - dupCount - missingFieldCount,
         pendingReview: pendingCount,
       },
+      skippedRows: preview.skippedRows,
     }
 
     set((state) => ({
@@ -588,6 +620,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       duplicateRows: details.filter((d) => d.isDuplicate),
       missingFieldRows: details.filter((d) => !d.chapter || !d.channel || !d.userId),
       normalRows: details.filter((d) => !d.isDuplicate && !d.isAbnormal && d.chapter && d.channel),
+      skippedRows: batch.skippedRows || [],
     }
   },
 

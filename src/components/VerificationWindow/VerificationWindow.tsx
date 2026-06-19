@@ -67,12 +67,12 @@ export default function VerificationWindow() {
   const stats = useMemo(() => {
     if (!selectedProjectId) return null
     return getVerificationStats(selectedProjectId)
-  }, [selectedProjectId, getVerificationStats])
+  }, [selectedProjectId, getVerificationStats, couponDetails, allImportBatches])
 
   const importBatches = useMemo(() => {
     if (!selectedProjectId) return []
     return getImportBatches(selectedProjectId)
-  }, [selectedProjectId, getImportBatches])
+  }, [selectedProjectId, getImportBatches, allImportBatches])
 
   const filteredDetails = useMemo(() => {
     let filtered = [...projectDetails]
